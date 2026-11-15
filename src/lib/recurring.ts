@@ -224,14 +224,14 @@ function setLastRun(yearMonth: string) {
  */
 async function checkTransactionExists(
   sb: SupabaseClient,
-  title: string,
+  ruleId: string,
   occurredOn: string,
 ): Promise<boolean> {
   const yearMonth = occurredOn.slice(0, 7); // "YYYY-MM"
   const { data, error } = await sb
     .from("transactions")
     .select("id")
-    .eq("title", title)
+    .eq("recurring_rule_id", ruleId)
     .gte("occurred_on", `${yearMonth}-01`)
     .lte("occurred_on", `${yearMonth}-31`)
     .limit(1);
@@ -284,10 +284,11 @@ export async function applyMonthlyRecurringRules(
   const occurredOn = getLastDayOfMonth(prevYear, prevMonth);
 
   let applied = 0;
+  let failed = false;
   for (const rule of monthlyRules) {
     try {
       // 去重检查：该月份是否已存在同名交易
-      const exists = await checkTransactionExists(sb, rule.title, occurredOn);
+      const exists = await checkTransactionExists(sb, rule.id, occurredOn);
       if (exists) {
         console.log(`[recurring] 跳过重复：${rule.title} (${occurredOn}) 已存在`);
         continue;
@@ -307,12 +308,14 @@ export async function applyMonthlyRecurringRules(
       applied++;
       console.log(`[recurring] 成功入账：${rule.title} (${occurredOn})`);
     } catch (err) {
+      failed = true;
       console.error(`[recurring] 自动入账失败 (${rule.title}):`, err);
     }
   }
 
-  // 记录本次执行为上个月（而非当前月，避免当月重复执行）
-  setLastRun(prevYM);
+  // Only cache a completed pass. Database uniqueness remains the source of
+  // truth across tabs/devices; localStorage is only a same-browser shortcut.
+  if (!failed) setLastRun(prevYM);
 
   return applied;
 }

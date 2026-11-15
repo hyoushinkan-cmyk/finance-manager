@@ -47,6 +47,7 @@ export function TransactionModal({
   // 转账专用字段
   const [fromAccountId, setFromAccountId] = useState("");
   const [toAccountId, setToAccountId] = useState("");
+  const [transferRateStr, setTransferRateStr] = useState("");
   const [occurredOn, setOccurredOn] = useState(() => toYmdLocal(new Date()));
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
@@ -89,6 +90,7 @@ export function TransactionModal({
       setAccountId(accounts[0]?.id ?? "");
       setFromAccountId(accounts[0]?.id ?? "");
       setToAccountId(accounts.length > 1 ? accounts[1]?.id ?? "" : accounts[0]?.id ?? "");
+      setTransferRateStr("");
       setOccurredOn(toYmdLocal(new Date()));
       setNotes("");
     }
@@ -130,6 +132,14 @@ export function TransactionModal({
   if (!open) return null;
 
   const selectedAccount = accounts.find((a) => a.id === accountId);
+  const selectedFromAccount = accounts.find((a) => a.id === fromAccountId);
+  const selectedToAccount = accounts.find((a) => a.id === toAccountId);
+  const isYenToYuanTransfer =
+    selectedFromAccount?.currency === "JPY" && selectedToAccount?.currency === "CNY";
+  const estimatedReceivedAmount =
+    Number(amountStr) > 0 && Number(transferRateStr) > 0
+      ? Math.round(Number(amountStr) * Number(transferRateStr) * 100) / 100
+      : 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
@@ -227,12 +237,33 @@ export function TransactionModal({
                     return;
                   }
 
+                  const toAccount = accounts.find((a) => a.id === toAccountId);
+                  if (!toAccount) {
+                    setError("请选择有效的转入账户");
+                    return;
+                  }
+                  const yenToYuan = fromAccount.currency === "JPY" && toAccount.currency === "CNY";
+                  if (fromAccount.currency !== toAccount.currency && !yenToYuan) {
+                    setError("目前只支持日元转人民币的跨币种转账");
+                    return;
+                  }
+                  const exchangeRate = Number(transferRateStr);
+                  const receivedAmount = yenToYuan
+                    ? Math.round(raw * exchangeRate * 100) / 100
+                    : undefined;
+                  if (yenToYuan && (!Number.isFinite(exchangeRate) || exchangeRate <= 0 || !receivedAmount)) {
+                    setError("请输入有效汇率，并确认换算后的到账金额大于 0");
+                    return;
+                  }
+
                   await insertTransfer(sb, {
                     fromAccountId,
                     toAccountId,
                     title: "账户转账",
                     amount: raw,
                     currency: fromAccount.currency,
+                    receivedAmount,
+                    exchangeRate: yenToYuan ? exchangeRate : undefined,
                     occurredOn,
                     notes: notesTrim === "" ? null : notesTrim,
                   });
@@ -318,7 +349,7 @@ export function TransactionModal({
             {/* 金额输入 */}
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-stone-600 dark:text-stone-400">
-                金额
+                {flowKind === "transfer" ? "转出金额" : "金额"}
               </span>
               <input
                 type="number"
@@ -394,6 +425,35 @@ export function TransactionModal({
                 {fromAccountId && toAccountId && fromAccountId === toAccountId ? (
                   <p className="text-sm text-rose-600 dark:text-rose-400">
                     转出账户和转入账户不能相同
+                  </p>
+                ) : null}
+                {isYenToYuanTransfer ? (
+                  <>
+                    <label className="block">
+                      <span className="mb-1.5 block text-sm font-medium text-stone-600 dark:text-stone-400">
+                        汇率（1 JPY = ? CNY）
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        placeholder="手动输入汇率"
+                        value={transferRateStr}
+                        onChange={(e) => setTransferRateStr(e.target.value)}
+                        className="w-full rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-lg font-semibold tabular-nums outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"
+                      />
+                    </label>
+                    <p className="text-sm text-stone-600 dark:text-stone-300">
+                      预计到账：{estimatedReceivedAmount.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CNY
+                    </p>
+                  </>
+                ) : null}
+                {selectedFromAccount && selectedToAccount &&
+                selectedFromAccount.currency !== selectedToAccount.currency &&
+                !isYenToYuanTransfer ? (
+                  <p className="text-sm text-rose-600 dark:text-rose-400">
+                    目前只支持日元转人民币的跨币种转账
                   </p>
                 ) : null}
               </>

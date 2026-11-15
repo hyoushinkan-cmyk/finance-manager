@@ -30,6 +30,8 @@ export type TransactionListItem = {
   fromAccountName?: string | null;
   toAccountId?: string | null;
   toAccountName?: string | null;
+  receivedAmount?: number | null;
+  exchangeRate?: number | null;
 };
 
 export type BudgetRow = {
@@ -297,7 +299,9 @@ export async function fetchTransactions(
       account_id,
       categories ( name ),
       from_account_id,
-      to_account_id
+      to_account_id,
+      transfer_received_amount,
+      transfer_exchange_rate
     `,
     )
     .order("occurred_on", { ascending: false })
@@ -324,6 +328,8 @@ export async function fetchTransactions(
       | null;
     from_account_id: string | null;
     to_account_id: string | null;
+    transfer_received_amount: unknown;
+    transfer_exchange_rate: unknown;
   };
 
   const rows = (data ?? []) as Row[];
@@ -383,6 +389,8 @@ export async function fetchTransactions(
       fromAccountName: r.from_account_id ? accountNames[r.from_account_id] ?? null : null,
       toAccountId: r.to_account_id,
       toAccountName: r.to_account_id ? accountNames[r.to_account_id] ?? null : null,
+      receivedAmount: r.transfer_received_amount == null ? null : num(r.transfer_received_amount),
+      exchangeRate: r.transfer_exchange_rate == null ? null : num(r.transfer_exchange_rate),
     };
   });
 }
@@ -699,14 +707,22 @@ export async function insertTransactionAndUpdateBalance(
 
   console.log("[DEBUG INSERT] 准备插入交易:", row);
   
-  const { data: insertResult, error: insErr } = await sb
-    .from("transactions")
-    .insert(row)
-    .select("id, category_id, category");
+  const transactionInsert = sb.from("transactions");
+  const { data: insertResult, error: insErr } = await (params.recurringRuleId
+    ? transactionInsert.upsert(row, {
+        onConflict: "recurring_rule_id,occurred_on",
+        ignoreDuplicates: true,
+      })
+    : transactionInsert.insert(row)
+  ).select("id, category_id, category");
   
   console.log("[DEBUG INSERT RESULT] data:", insertResult, "error:", insErr);
   
   if (insErr) throw insErr;
+
+  // Recurring entries use a database unique key so concurrent tabs/devices
+  // cannot insert the same rule twice. Do not apply the balance twice either.
+  if (params.recurringRuleId && (!insertResult || insertResult.length === 0)) return;
 
   // 更新账户余额
   const { error: updErr } = await sb
@@ -794,6 +810,7 @@ export async function updateTransaction(
 
   // 更新交易记录
   const row: Record<string, unknown> = {
+    account_id: params.accountId,
     category_id: params.categoryId,
     category: params.categoryName,
     title: params.title,
@@ -823,7 +840,7 @@ export async function deleteTransaction(
   // 获取当前交易记录
   const { data: currentTx, error: fetchErr } = await sb
     .from("transactions")
-    .select("amount, account_id, type, from_account_id, to_account_id")
+    .select("amount, account_id, type, from_account_id, to_account_id, transfer_received_amount")
     .eq("id", transactionId)
     .eq("user_id", userId)
     .single();
@@ -871,7 +888,7 @@ export async function deleteTransaction(
     // 回滚 to 账户（转入账户）
     const { error: toUpdErr } = await sb
       .from("accounts")
-      .update({ balance: num(toAccount?.balance) - txAmount })
+      .update({ balance: num(toAccount?.balance) - num(currentTx.transfer_received_amount ?? txAmount) })
       .eq("id", toAccountId);
     if (toUpdErr) throw toUpdErr;
   } else {
@@ -913,6 +930,8 @@ export async function insertTransfer(
     currency: Currency;
     occurredOn: string;
     notes: string | null;
+    receivedAmount?: number;
+    exchangeRate?: number;
   },
 ): Promise<void> {
   // 验证 from 和 to 不能相同
@@ -929,7 +948,7 @@ export async function insertTransfer(
   // 获取 from 账户当前余额
   const { data: fromAccount, error: fromAccErr } = await sb
     .from("accounts")
-    .select("balance")
+    .select("balance,currency")
     .eq("id", params.fromAccountId)
     .single();
   if (fromAccErr) throw fromAccErr;
@@ -937,10 +956,27 @@ export async function insertTransfer(
   // 获取 to 账户当前余额
   const { data: toAccount, error: toAccErr } = await sb
     .from("accounts")
-    .select("balance")
+    .select("balance,currency")
     .eq("id", params.toAccountId)
     .single();
   if (toAccErr) throw toAccErr;
+
+  const fromCurrency = fromAccount?.currency as Currency;
+  const toCurrency = toAccount?.currency as Currency;
+  if (params.currency !== fromCurrency) {
+    throw new Error("转出金额币种与转出账户币种不一致");
+  }
+  const isYenToYuan = fromCurrency === "JPY" && toCurrency === "CNY";
+  if (fromCurrency !== toCurrency && !isYenToYuan) {
+    throw new Error("目前只支持 JPY 转 CNY 的跨币种转账");
+  }
+  if (
+    isYenToYuan &&
+    (!params.receivedAmount || !params.exchangeRate || params.receivedAmount <= 0 || params.exchangeRate <= 0)
+  ) {
+    throw new Error("跨币种转账需要有效的到账金额和汇率");
+  }
+  const receivedAmount = isYenToYuan ? params.receivedAmount! : params.amount;
 
   // 更新 from 账户余额（减少）
   const { error: fromUpdErr } = await sb
@@ -952,7 +988,7 @@ export async function insertTransfer(
   // 更新 to 账户余额（增加）
   const { error: toUpdErr } = await sb
     .from("accounts")
-    .update({ balance: num(toAccount?.balance) + params.amount })
+    .update({ balance: num(toAccount?.balance) + receivedAmount })
     .eq("id", params.toAccountId);
   if (toUpdErr) throw toUpdErr;
 
@@ -970,6 +1006,10 @@ export async function insertTransfer(
     currency: params.currency,
     occurred_on: params.occurredOn,
   };
+  if (isYenToYuan) {
+    row.transfer_received_amount = receivedAmount;
+    row.transfer_exchange_rate = params.exchangeRate;
+  }
   if (params.notes != null && params.notes.trim() !== "") {
     row.notes = params.notes.trim();
   }

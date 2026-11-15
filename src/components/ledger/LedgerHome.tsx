@@ -417,7 +417,9 @@ export function LedgerHome() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{t.title}</p>
                   <p className="truncate text-xs text-stone-500 dark:text-stone-400">
-                    {t.categoryName} · {t.accountName} · {t.date}
+                    {t.type === "transfer" && t.fromAccountName && t.toAccountName
+                      ? `${t.fromAccountName} → ${t.toAccountName} · ${t.date}`
+                      : `${t.categoryName} · ${t.accountName} · ${t.date}`}
                   </p>
                   {t.notes ? (
                     <p className="mt-0.5 line-clamp-2 text-xs text-stone-400 dark:text-stone-500">
@@ -434,16 +436,28 @@ export function LedgerHome() {
                     }`}
                   >
                     {formatMoney(t.amount, t.currency)}
+                    {t.type === "transfer" && t.receivedAmount != null ? (
+                      <span className="mt-0.5 block text-right text-xs font-medium text-stone-500 dark:text-stone-400">
+                        → {formatMoney(t.receivedAmount, "CNY")}
+                        {t.exchangeRate != null ? (
+                          <span className="block font-normal">
+                            1 JPY = {t.exchangeRate} CNY
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
                   </p>
                   <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleEdit(t)}
-                      className="rounded-lg p-2 text-stone-400 hover:bg-stone-100 hover:text-stone-600 dark:hover:bg-neutral-800 dark:hover:text-stone-300"
-                      aria-label="编辑"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
+                    {t.type !== "transfer" ? (
+                      <button
+                        type="button"
+                        onClick={() => handleEdit(t)}
+                        className="rounded-lg p-2 text-stone-400 hover:bg-stone-100 hover:text-stone-600 dark:hover:bg-neutral-800 dark:hover:text-stone-300"
+                        aria-label="编辑"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => handleDelete(t)}
