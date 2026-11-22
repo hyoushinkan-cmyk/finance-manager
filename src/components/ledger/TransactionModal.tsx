@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, X } from "lucide-react";
 import { mockCategories, mockIncomeCategories } from "@/lib/mock-data";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/ledger-data";
 import type { AccountRow, TransactionListItem, TransactionType } from "@/lib/ledger-data";
 import { useCategories } from "@/contexts/CategoriesContext";
+import { evaluateAmountExpression } from "@/lib/amount-expression";
 
 type Props = {
   open: boolean;
@@ -40,6 +41,7 @@ export function TransactionModal({
 }: Props) {
   const isEditMode = !!transaction;
   const titleId = useId();
+  const amountInputRef = useRef<HTMLInputElement>(null);
   const [flowKind, setFlowKind] = useState<TransactionType>("expense");
   const [amountStr, setAmountStr] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -134,12 +136,42 @@ export function TransactionModal({
   const selectedAccount = accounts.find((a) => a.id === accountId);
   const selectedFromAccount = accounts.find((a) => a.id === fromAccountId);
   const selectedToAccount = accounts.find((a) => a.id === toAccountId);
+  const amountResult = evaluateAmountExpression(amountStr);
+  const amountIsPositive = amountResult.status === "valid" && amountResult.value > 0;
+  const isAmountExpression = /[()+\-*/×÷]/.test(amountStr);
   const isYenToYuanTransfer =
     selectedFromAccount?.currency === "JPY" && selectedToAccount?.currency === "CNY";
   const estimatedReceivedAmount =
-    Number(amountStr) > 0 && Number(transferRateStr) > 0
-      ? Math.round(Number(amountStr) * Number(transferRateStr) * 100) / 100
+    amountIsPositive && Number(transferRateStr) > 0
+      ? Math.round(amountResult.value * Number(transferRateStr) * 100) / 100
       : 0;
+
+  const insertAmountToken = (token: string) => {
+    const input = amountInputRef.current;
+    const start = input?.selectionStart ?? amountStr.length;
+    const end = input?.selectionEnd ?? amountStr.length;
+    const nextValue = `${amountStr.slice(0, start)}${token}${amountStr.slice(end)}`;
+    setAmountStr(nextValue);
+    requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(start + token.length, start + token.length);
+    });
+  };
+
+  const amountErrorText = (() => {
+    switch (amountResult.status) {
+      case "invalid":
+        return "算式未完成或格式无效";
+      case "division-by-zero":
+        return "算式不能除以零";
+      case "non-finite":
+        return "计算结果超出有效范围";
+      case "valid":
+        return amountResult.value <= 0 ? "计算结果必须大于零" : null;
+      default:
+        return null;
+    }
+  })();
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
@@ -190,9 +222,13 @@ export function TransactionModal({
             onSubmit={async (e) => {
               e.preventDefault();
               setError(null);
-              const raw = Number(amountStr);
-              if (!Number.isFinite(raw) || raw <= 0) {
-                setError("请输入大于零的金额");
+              if (amountResult.status !== "valid") {
+                setError(amountErrorText ?? "请输入金额");
+                return;
+              }
+              const raw = amountResult.value;
+              if (raw <= 0) {
+                setError("计算结果必须大于零");
                 return;
               }
 
@@ -310,7 +346,19 @@ export function TransactionModal({
                 onClose();
               } catch (err) {
                 console.error(err);
-                setError(isEditMode ? "更新失败，请检查网络与 Supabase 配置" : "保存失败，请检查网络与 Supabase 配置");
+                const message = err instanceof Error ? err.message : "未知错误";
+                const normalizedMessage = message.toLowerCase();
+                const authExpired =
+                  normalizedMessage.includes("not authenticated") ||
+                  normalizedMessage.includes("session") ||
+                  normalizedMessage.includes("jwt");
+                if (authExpired) {
+                  setError("登录状态已失效，请到设置页重新登录后再试。");
+                } else {
+                  setError(
+                    `${isEditMode ? "更新失败" : "保存失败"}：${message}`,
+                  );
+                }
               } finally {
                 setSaving(false);
               }
@@ -352,16 +400,41 @@ export function TransactionModal({
                 {flowKind === "transfer" ? "转出金额" : "金额"}
               </span>
               <input
-                type="number"
+                ref={amountInputRef}
+                type="text"
                 inputMode="decimal"
-                min="0"
-                step="any"
                 placeholder="0"
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-2xl font-semibold tabular-nums outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"
                 autoFocus
               />
+              <div className="mt-2 flex gap-2" aria-label="金额运算符">
+                {[
+                  { label: "+", token: "+" },
+                  { label: "−", token: "-" },
+                  { label: "×", token: "×" },
+                  { label: "÷", token: "÷" },
+                  { label: "(", token: "(" },
+                  { label: ")", token: ")" },
+                ].map(({ label, token }) => (
+                  <button
+                    key={token}
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => insertAmountToken(token)}
+                    className="flex-1 rounded-lg border border-stone-200 bg-white py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-50 active:bg-emerald-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-stone-300 dark:hover:bg-neutral-800"
+                    aria-label={`插入${label}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {isAmountExpression ? (
+                <p className={`mt-2 text-sm ${amountErrorText ? "text-rose-600 dark:text-rose-400" : "text-stone-500 dark:text-stone-400"}`}>
+                  {amountErrorText ?? `计算结果：${amountResult.status === "valid" ? amountResult.value : ""}`}
+                </p>
+              ) : null}
             </label>
 
             {/* 日期 */}
@@ -525,7 +598,7 @@ export function TransactionModal({
 
             <button
               type="submit"
-              disabled={saving || accounts.length === 0}
+              disabled={saving || accounts.length === 0 || !amountIsPositive}
               className="w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:hover:bg-emerald-600"
             >
               {saving ? (isEditMode ? "更新中…" : "保存中…") : (isEditMode ? "更新" : "保存")}
