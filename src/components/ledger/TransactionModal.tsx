@@ -13,7 +13,7 @@ import {
   insertTransfer,
   updateTransaction,
 } from "@/lib/ledger-data";
-import type { AccountRow, TransactionListItem, TransactionType } from "@/lib/ledger-data";
+import type { AccountRow, ExpensePurpose, TransactionListItem, TransactionType } from "@/lib/ledger-data";
 import { useCategories } from "@/contexts/CategoriesContext";
 import { evaluateAmountExpression } from "@/lib/amount-expression";
 
@@ -52,6 +52,8 @@ export function TransactionModal({
   const [transferRateStr, setTransferRateStr] = useState("");
   const [occurredOn, setOccurredOn] = useState(() => toYmdLocal(new Date()));
   const [notes, setNotes] = useState("");
+  const [expensePurpose, setExpensePurpose] = useState<ExpensePurpose>("unconfirmed");
+  const [isFamilySupport, setIsFamilySupport] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,11 +76,15 @@ export function TransactionModal({
     if (transaction) {
       // 编辑模式：填充现有数据
       const isExpense = transaction.amount < 0;
-      setFlowKind(isExpense ? "expense" : "income");
+      setFlowKind(transaction.type === "transfer" ? "transfer" : isExpense ? "expense" : "income");
       setAmountStr(Math.abs(transaction.amount).toString());
       setCategoryId(transaction.categoryId ?? "");
+      setFromAccountId(transaction.fromAccountId ?? "");
+      setToAccountId(transaction.toAccountId ?? "");
       setOccurredOn(transaction.date);
       setNotes(transaction.notes ?? "");
+      setExpensePurpose(transaction.expensePurpose ?? "unconfirmed");
+      setIsFamilySupport(transaction.isFamilySupport ?? false);
       // 需要找到对应的账户ID
       const matchingAccount = accounts.find(
         (a) => a.name === transaction.accountName && a.currency === transaction.currency
@@ -95,6 +101,8 @@ export function TransactionModal({
       setTransferRateStr("");
       setOccurredOn(toYmdLocal(new Date()));
       setNotes("");
+      setExpensePurpose("unconfirmed");
+      setIsFamilySupport(false);
     }
     setError(null);
   }, [open, transaction, accounts]);
@@ -252,7 +260,13 @@ export function TransactionModal({
 
               setSaving(true);
               try {
-                if (flowKind === "transfer") {
+                if (isEditMode && transaction?.type === "transfer") {
+                  const { error: familyUpdateError } = await sb
+                    .from("transactions")
+                    .update({ is_family_support: isFamilySupport })
+                    .eq("id", transaction.id);
+                  if (familyUpdateError) throw familyUpdateError;
+                } else if (flowKind === "transfer") {
                   // 转账模式
                   if (!fromAccountId) {
                     setError("请选择转出账户");
@@ -302,6 +316,7 @@ export function TransactionModal({
                     exchangeRate: yenToYuan ? exchangeRate : undefined,
                     occurredOn,
                     notes: notesTrim === "" ? null : notesTrim,
+                    isFamilySupport,
                   });
                 } else {
                   // 支出/收入模式
@@ -328,6 +343,8 @@ export function TransactionModal({
                       currency: currencySave,
                       occurredOn,
                       notes: notesTrim === "" ? null : notesTrim,
+                      expensePurpose,
+                      isFamilySupport,
                     });
                   } else {
                     await insertTransactionAndUpdateBalance(sb, {
@@ -339,6 +356,8 @@ export function TransactionModal({
                       currency: currencySave,
                       occurredOn,
                       notes: notesTrim === "" ? null : notesTrim,
+                      expensePurpose,
+                      isFamilySupport,
                     });
                   }
                 }
@@ -406,6 +425,7 @@ export function TransactionModal({
                 placeholder="0"
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
+                readOnly={isEditMode && transaction?.type === "transfer"}
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-2xl font-semibold tabular-nums outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"
                 autoFocus
               />
@@ -446,12 +466,27 @@ export function TransactionModal({
                 type="date"
                 value={occurredOn}
                 onChange={(e) => setOccurredOn(e.target.value)}
+                disabled={isEditMode && transaction?.type === "transfer"}
                 className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"
               />
             </label>
 
             {/* 转账专用表单 */}
             {flowKind === "transfer" ? (
+              isEditMode && transaction?.type === "transfer" ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-stone-500 dark:text-stone-400">此处仅修改转账是否计入给家里的支出。</p>
+                <label className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-400">
+                  <input
+                    type="checkbox"
+                    checked={isFamilySupport}
+                    onChange={(e) => setIsFamilySupport(e.target.checked)}
+                    className="h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  标记为给家里的支出（单独统计，不计入日常 / 临时）
+                </label>
+                </div>
+              ) : (
               <>
                 <label className="block">
                   <span className="mb-1.5 block text-sm font-medium text-stone-600 dark:text-stone-400">
@@ -529,7 +564,17 @@ export function TransactionModal({
                     目前只支持日元转人民币的跨币种转账
                   </p>
                 ) : null}
+                <label className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-400">
+                  <input
+                    type="checkbox"
+                    checked={isFamilySupport}
+                    onChange={(e) => setIsFamilySupport(e.target.checked)}
+                    className="h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  标记为给家里的支出（单独统计，不计入日常 / 临时）
+                </label>
               </>
+              )
             ) : (
               <>
                 {/* 分类选择 */}
@@ -573,6 +618,34 @@ export function TransactionModal({
                     </p>
                   ) : null}
                 </label>
+
+                {flowKind === "expense" ? (
+                  <>
+                    <label className="block">
+                      <span className="mb-1.5 block text-sm font-medium text-stone-600 dark:text-stone-400">
+                        AI 分析用途
+                      </span>
+                      <select
+                        value={expensePurpose}
+                        onChange={(e) => setExpensePurpose(e.target.value as ExpensePurpose)}
+                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2.5 outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"
+                      >
+                        <option value="daily">日常</option>
+                        <option value="temporary">临时</option>
+                        <option value="unconfirmed">待确认</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-400">
+                      <input
+                        type="checkbox"
+                        checked={isFamilySupport}
+                        onChange={(e) => setIsFamilySupport(e.target.checked)}
+                        className="h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      单独统计为给家里的支出（不计入日常 / 临时）
+                    </label>
+                  </>
+                ) : null}
               </>
             )}
 
@@ -584,6 +657,7 @@ export function TransactionModal({
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
+                readOnly={isEditMode && transaction?.type === "transfer"}
                 placeholder="自由填写说明…"
                 rows={3}
                 className="w-full resize-none rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"

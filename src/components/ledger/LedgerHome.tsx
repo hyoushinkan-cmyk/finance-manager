@@ -76,6 +76,8 @@ export function LedgerHome() {
           accountId: "",
           date: t.date,
           notes: null,
+          expensePurpose: "unconfirmed",
+          isFamilySupport: false,
         })),
       );
       setAccounts(

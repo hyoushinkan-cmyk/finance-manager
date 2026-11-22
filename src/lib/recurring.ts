@@ -303,6 +303,7 @@ export async function applyMonthlyRecurringRules(
         currency: rule.currency,
         occurredOn,
         notes: rule.note || null,
+        expensePurpose: rule.kind === "expense" ? "daily" : "unconfirmed",
         recurringRuleId: rule.id, // 记录来自哪个循环规则
       });
       applied++;

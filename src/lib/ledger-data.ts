@@ -13,6 +13,7 @@ export type AccountRow = {
 };
 
 export type TransactionType = "expense" | "income" | "transfer";
+export type ExpensePurpose = "daily" | "temporary" | "unconfirmed";
 
 export type TransactionListItem = {
   id: string;
@@ -26,6 +27,8 @@ export type TransactionListItem = {
   accountId: string;
   date: string;
   notes: string | null;
+  expensePurpose: ExpensePurpose;
+  isFamilySupport: boolean;
   fromAccountId?: string | null;
   fromAccountName?: string | null;
   toAccountId?: string | null;
@@ -296,6 +299,8 @@ export async function fetchTransactions(
       currency,
       occurred_on,
       notes,
+      expense_purpose,
+      is_family_support,
       account_id,
       categories ( name ),
       from_account_id,
@@ -321,6 +326,8 @@ export async function fetchTransactions(
     currency: string;
     occurred_on: string;
     notes: string | null;
+    expense_purpose: ExpensePurpose;
+    is_family_support: boolean;
     account_id: string;
     categories:
       | { name: string }
@@ -385,6 +392,8 @@ export async function fetchTransactions(
       accountId: r.account_id,
       date: r.occurred_on.slice(0, 10),
       notes: r.notes ?? null,
+      expensePurpose: r.expense_purpose ?? "unconfirmed",
+      isFamilySupport: r.is_family_support ?? false,
       fromAccountId: r.from_account_id,
       fromAccountName: r.from_account_id ? accountNames[r.from_account_id] ?? null : null,
       toAccountId: r.to_account_id,
@@ -658,6 +667,8 @@ export async function insertTransactionAndUpdateBalance(
     currency: Currency;
     occurredOn: string;
     notes: string | null;
+    expensePurpose?: ExpensePurpose;
+    isFamilySupport?: boolean;
     recurringRuleId?: string; // 可选：关联的循环记账规则ID
   },
 ): Promise<void> {
@@ -689,6 +700,8 @@ export async function insertTransactionAndUpdateBalance(
     currency: params.currency,
     occurred_on: params.occurredOn,
     type: params.amount >= 0 ? "income" : "expense",
+    expense_purpose: params.amount < 0 ? params.expensePurpose ?? "unconfirmed" : "unconfirmed",
+    is_family_support: params.amount < 0 ? params.isFamilySupport ?? false : false,
   };
   
   // 只有获取到 userId 时才添加该字段
@@ -744,6 +757,8 @@ export async function updateTransaction(
     currency: Currency;
     occurredOn: string;
     notes: string | null;
+    expensePurpose?: ExpensePurpose;
+    isFamilySupport?: boolean;
   },
 ): Promise<void> {
   const userId = await requireUserId(sb);
@@ -817,6 +832,8 @@ export async function updateTransaction(
     amount: params.amount,
     currency: params.currency,
     occurred_on: params.occurredOn,
+    expense_purpose: params.amount < 0 ? params.expensePurpose ?? "unconfirmed" : "unconfirmed",
+    is_family_support: params.amount < 0 ? params.isFamilySupport ?? false : false,
   };
   if (params.notes != null && params.notes.trim() !== "") {
     row.notes = params.notes.trim();
@@ -932,6 +949,7 @@ export async function insertTransfer(
     notes: string | null;
     receivedAmount?: number;
     exchangeRate?: number;
+    isFamilySupport?: boolean;
   },
 ): Promise<void> {
   // 验证 from 和 to 不能相同
@@ -1005,6 +1023,7 @@ export async function insertTransfer(
     amount: params.amount, // 正数
     currency: params.currency,
     occurred_on: params.occurredOn,
+    is_family_support: params.isFamilySupport ?? false,
   };
   if (isYenToYuan) {
     row.transfer_received_amount = receivedAmount;

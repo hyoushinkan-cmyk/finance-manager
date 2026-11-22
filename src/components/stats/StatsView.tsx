@@ -49,28 +49,15 @@ type DrilldownState = {
   totalAmount: number;
 };
 
-type ExpenseAnalysisGroup = {
-  amountJpy: number;
-  percent: number;
-  count: number;
-};
-
 type ExpenseAnalysisReport = {
   month: string;
-  totalJpy: number;
-  budgetJpy: number | null;
-  groups: {
-    daily: ExpenseAnalysisGroup;
-    temporary: ExpenseAnalysisGroup;
-    uncertain: ExpenseAnalysisGroup;
+  sections: {
+    conclusion: string;
+    dailyDetail: string;
+    temporary: string;
+    attention: string;
   };
-  temporaryDrivers: { description: string; amountJpy: number }[];
-  insights: string[];
 };
-
-function amountInWanJpy(amount: number): string {
-  return `${(amount / 10_000).toFixed(1)}万日元`;
-}
 
 function monthInputValue(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -772,7 +759,7 @@ export function StatsView() {
         <div className="mb-3">
           <h2 className="text-base font-semibold tracking-tight">AI 支出分析</h2>
           <p className="mt-1 text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-            生成时会将所选月份的交易日期、标题、分类、金额和备注，以及近两个月的重复次数发送给 Google Gemini；不会发送账户名称或交易 ID。Gemini 免费层可能使用提交内容改进其产品。
+            Supabase 会先计算精确汇总；发送给 Google Gemini 的是该汇总和金额最大的 10 笔交易日期、标题、分类、金额及备注。账户名称和交易 ID 不会发送。Gemini 免费层可能使用提交内容改进其产品。
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -808,71 +795,20 @@ export function StatsView() {
 
         {analysisReport ? (
           <div className="mt-4 space-y-3 border-t border-stone-100 pt-4 dark:border-neutral-800">
-            <div className="flex items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold">{analysisReport.month} 支出概览</h3>
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                合计 ¥{analysisReport.totalJpy.toLocaleString("ja-JP")}（按当前汇率换算）
-              </p>
-            </div>
-            <div className="rounded-xl bg-emerald-50 px-3 py-3 text-sm leading-relaxed text-stone-700 dark:bg-emerald-950/30 dark:text-stone-200">
-              <p>
-                本月日常生活支出约 <span className="font-semibold">{amountInWanJpy(analysisReport.groups.daily.amountJpy)}</span>，
-                临时支出约 <span className="font-semibold">{amountInWanJpy(analysisReport.groups.temporary.amountJpy)}</span>，
-                已识别支出合计 <span className="font-semibold">{amountInWanJpy(analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy)}</span>。
-              </p>
-              {analysisReport.budgetJpy != null ? (
-                <p className="mt-1">
-                  与已设置的分类预算合计 {amountInWanJpy(analysisReport.budgetJpy)} 相比，
-                  {analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy > analysisReport.budgetJpy
-                    ? `已超过约 ${amountInWanJpy(analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy - analysisReport.budgetJpy)}。`
-                    : `还剩约 ${amountInWanJpy(analysisReport.budgetJpy - analysisReport.groups.daily.amountJpy - analysisReport.groups.temporary.amountJpy)}。`}
-                </p>
-              ) : (
-                <p className="mt-1">尚未设置分类预算，暂时无法进行预算对比。</p>
-              )}
-              {analysisReport.temporaryDrivers.length > 0 ? (
-                <p className="mt-1">
-                  {analysisReport.budgetJpy != null && analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy > analysisReport.budgetJpy
-                    ? "超出部分主要来自这些临时支出："
-                    : "金额较大的临时支出包括："}
-                  {analysisReport.temporaryDrivers.map((driver) => `${driver.description}（${amountInWanJpy(driver.amountJpy)}）`).join("、")}。
-                </p>
-              ) : null}
-              {analysisReport.groups.uncertain.amountJpy > 0 ? (
-                <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                  预算比较不包含待确认支出 {amountInWanJpy(analysisReport.groups.uncertain.amountJpy)}。
-                </p>
-              ) : null}
-            </div>
+            <h3 className="text-sm font-semibold">{analysisReport.month} 支出分析</h3>
             {([
-              ["日常生活", analysisReport.groups.daily, "text-emerald-700 dark:text-emerald-300"],
-              ["临时支出", analysisReport.groups.temporary, "text-amber-700 dark:text-amber-300"],
-              ["待确认", analysisReport.groups.uncertain, "text-stone-600 dark:text-stone-300"],
-            ] as const).map(([label, group, color]) => (
-              <div key={label} className="flex items-center justify-between gap-3 rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-neutral-950">
-                <div>
-                  <p className={`text-sm font-medium ${color}`}>{label}</p>
-                  <p className="text-xs text-stone-500 dark:text-stone-400">{group.count} 笔 · {group.percent}%</p>
-                </div>
-                <p className="text-sm font-semibold tabular-nums">¥{group.amountJpy.toLocaleString("ja-JP")}</p>
+              ["一句话结论", analysisReport.sections.conclusion],
+              ["日常支出明细", analysisReport.sections.dailyDetail],
+              ["临时支出构成", analysisReport.sections.temporary],
+              ["值得注意", analysisReport.sections.attention],
+            ] as const).map(([heading, content]) => (
+              <div key={heading} className="rounded-xl bg-stone-50 px-3 py-3 dark:bg-neutral-950">
+                <p className="mb-1 text-xs font-semibold text-stone-500 dark:text-stone-400">{heading}</p>
+                <p className="text-sm leading-relaxed text-stone-700 dark:text-stone-300">{content}</p>
               </div>
             ))}
-            {analysisReport.insights.length > 0 ? (
-              <div className="space-y-2 pt-1">
-                <p className="text-xs font-semibold text-stone-500 dark:text-stone-400">备注与用途分析</p>
-                {analysisReport.insights.map((insight, index) => (
-                  <p key={`${index}-${insight}`} className="text-sm leading-relaxed text-stone-700 dark:text-stone-300">
-                    {insight}
-                  </p>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-stone-500 dark:text-stone-400">
-                暂未发现明确规律，可结合待确认支出进一步判断。
-              </p>
-            )}
             <p className="text-[11px] text-stone-400 dark:text-stone-500">
-              AI 判断仅供参考；“待确认”表示信息不足。此报告仅保存在当前页面。
+              分类和金额由数据库汇总；AI 仅生成文字分析。旧记录需先标记用途；“待确认”不计入日常和临时。
             </p>
           </div>
         ) : null}
