@@ -58,13 +58,19 @@ type ExpenseAnalysisGroup = {
 type ExpenseAnalysisReport = {
   month: string;
   totalJpy: number;
+  budgetJpy: number | null;
   groups: {
     daily: ExpenseAnalysisGroup;
     temporary: ExpenseAnalysisGroup;
     uncertain: ExpenseAnalysisGroup;
   };
+  temporaryDrivers: { description: string; amountJpy: number }[];
   insights: string[];
 };
+
+function amountInWanJpy(amount: number): string {
+  return `${(amount / 10_000).toFixed(1)}万日元`;
+}
 
 function monthInputValue(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -808,6 +814,36 @@ export function StatsView() {
                 合计 ¥{analysisReport.totalJpy.toLocaleString("ja-JP")}（按当前汇率换算）
               </p>
             </div>
+            <div className="rounded-xl bg-emerald-50 px-3 py-3 text-sm leading-relaxed text-stone-700 dark:bg-emerald-950/30 dark:text-stone-200">
+              <p>
+                本月日常生活支出约 <span className="font-semibold">{amountInWanJpy(analysisReport.groups.daily.amountJpy)}</span>，
+                临时支出约 <span className="font-semibold">{amountInWanJpy(analysisReport.groups.temporary.amountJpy)}</span>，
+                已识别支出合计 <span className="font-semibold">{amountInWanJpy(analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy)}</span>。
+              </p>
+              {analysisReport.budgetJpy != null ? (
+                <p className="mt-1">
+                  与已设置的分类预算合计 {amountInWanJpy(analysisReport.budgetJpy)} 相比，
+                  {analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy > analysisReport.budgetJpy
+                    ? `已超过约 ${amountInWanJpy(analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy - analysisReport.budgetJpy)}。`
+                    : `还剩约 ${amountInWanJpy(analysisReport.budgetJpy - analysisReport.groups.daily.amountJpy - analysisReport.groups.temporary.amountJpy)}。`}
+                </p>
+              ) : (
+                <p className="mt-1">尚未设置分类预算，暂时无法进行预算对比。</p>
+              )}
+              {analysisReport.temporaryDrivers.length > 0 ? (
+                <p className="mt-1">
+                  {analysisReport.budgetJpy != null && analysisReport.groups.daily.amountJpy + analysisReport.groups.temporary.amountJpy > analysisReport.budgetJpy
+                    ? "超出部分主要来自这些临时支出："
+                    : "金额较大的临时支出包括："}
+                  {analysisReport.temporaryDrivers.map((driver) => `${driver.description}（${amountInWanJpy(driver.amountJpy)}）`).join("、")}。
+                </p>
+              ) : null}
+              {analysisReport.groups.uncertain.amountJpy > 0 ? (
+                <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                  预算比较不包含待确认支出 {amountInWanJpy(analysisReport.groups.uncertain.amountJpy)}。
+                </p>
+              ) : null}
+            </div>
             {([
               ["日常生活", analysisReport.groups.daily, "text-emerald-700 dark:text-emerald-300"],
               ["临时支出", analysisReport.groups.temporary, "text-amber-700 dark:text-amber-300"],
@@ -823,7 +859,7 @@ export function StatsView() {
             ))}
             {analysisReport.insights.length > 0 ? (
               <div className="space-y-2 pt-1">
-                <p className="text-xs font-semibold text-stone-500 dark:text-stone-400">消费规律</p>
+                <p className="text-xs font-semibold text-stone-500 dark:text-stone-400">备注与用途分析</p>
                 {analysisReport.insights.map((insight, index) => (
                   <p key={`${index}-${insight}`} className="text-sm leading-relaxed text-stone-700 dark:text-stone-300">
                     {insight}
