@@ -12,7 +12,7 @@ import {
 import { useTransactions } from "@/contexts/TransactionsContext";
 import { useCategories } from "@/contexts/CategoriesContext";
 import { DrilldownModal } from "./DrilldownModal";
-import { amountInJpy } from "@/lib/fx";
+import { amountInJpy, getJpyPerCny } from "@/lib/fx";
 import type { Currency } from "@/lib/mock-data";
 
 type TxAgg = {
@@ -48,6 +48,27 @@ type DrilldownState = {
   to: string;
   totalAmount: number;
 };
+
+type ExpenseAnalysisGroup = {
+  amountJpy: number;
+  percent: number;
+  count: number;
+};
+
+type ExpenseAnalysisReport = {
+  month: string;
+  totalJpy: number;
+  groups: {
+    daily: ExpenseAnalysisGroup;
+    temporary: ExpenseAnalysisGroup;
+    uncertain: ExpenseAnalysisGroup;
+  };
+  insights: string[];
+};
+
+function monthInputValue(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
 
 const DEMO_MONTH_INCOME = 380_000;
 const DEMO_MONTH_EXPENSE = 125_400;
@@ -315,6 +336,11 @@ function buildComparisonByRange(
 }
 
 export function StatsView() {
+  const [analysisMonth, setAnalysisMonth] = useState("");
+  const [maxAnalysisMonth, setMaxAnalysisMonth] = useState("");
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisReport, setAnalysisReport] = useState<ExpenseAnalysisReport | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<DateRangePreset>("this-month");
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
@@ -342,6 +368,54 @@ export function StatsView() {
   // 订阅 Context 的刷新触发器
   const { refresh } = useTransactions();
   const { categories, loading: loadingCategories } = useCategories();
+
+  useEffect(() => {
+    const currentMonth = monthInputValue(new Date());
+    setAnalysisMonth(currentMonth);
+    setMaxAnalysisMonth(currentMonth);
+  }, []);
+
+  const generateExpenseAnalysis = async () => {
+    setAnalysisError(null);
+    setAnalysisReport(null);
+    if (!analysisMonth) {
+      setAnalysisError("请选择要分析的月份");
+      return;
+    }
+
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) {
+      setAnalysisError("请先配置 Supabase 并登录后再使用 AI 分析");
+      return;
+    }
+
+    setAnalysisLoading(true);
+    try {
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      const accessToken = data.session?.access_token;
+      if (sessionError || !accessToken) {
+        throw new Error("登录状态已失效，请到设置页重新登录后再试");
+      }
+
+      const response = await fetch("/api/ai/monthly-expenses", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ month: analysisMonth, jpyPerCny: getJpyPerCny() }),
+      });
+      const payload = (await response.json()) as ExpenseAnalysisReport | { error?: string };
+      if (!response.ok) {
+        throw new Error("error" in payload ? payload.error || "AI 分析失败" : "AI 分析失败");
+      }
+      setAnalysisReport(payload as ExpenseAnalysisReport);
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : "AI 分析失败，请稍后重试");
+    } finally {
+      setAnalysisLoading(false);
+    }
+  };
 
   // 支出分类选项
   const expenseCategories = useMemo(() => {
@@ -685,6 +759,87 @@ export function StatsView() {
             ¥{monthExpense.toLocaleString("ja-JP")}
           </p>
         </div>
+      </section>
+
+      {/* 月度 AI 支出分析 */}
+      <section className="mb-8 rounded-2xl border border-emerald-200 bg-white p-4 dark:border-emerald-900/50 dark:bg-neutral-900">
+        <div className="mb-3">
+          <h2 className="text-base font-semibold tracking-tight">AI 支出分析</h2>
+          <p className="mt-1 text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+            生成时会将所选月份的交易日期、标题、分类、金额和备注，以及近两个月的重复次数发送给 Google Gemini；不会发送账户名称或交易 ID。Gemini 免费层可能使用提交内容改进其产品。
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <label className="flex-1">
+            <span className="sr-only">选择分析月份</span>
+            <input
+              type="month"
+              value={analysisMonth}
+              max={maxAnalysisMonth}
+              onChange={(event) => {
+                setAnalysisMonth(event.target.value);
+                setAnalysisReport(null);
+                setAnalysisError(null);
+              }}
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm outline-none ring-emerald-500/30 focus:border-emerald-500 focus:ring-4 dark:border-neutral-700 dark:bg-neutral-950"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => void generateExpenseAnalysis()}
+            disabled={analysisLoading || !analysisMonth || !isSupabaseConfigured()}
+            className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+          >
+            {analysisLoading ? "分析中…" : analysisReport ? "重新生成" : "生成分析"}
+          </button>
+        </div>
+
+        {analysisError ? (
+          <p role="alert" className="mt-3 rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+            {analysisError}
+          </p>
+        ) : null}
+
+        {analysisReport ? (
+          <div className="mt-4 space-y-3 border-t border-stone-100 pt-4 dark:border-neutral-800">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-sm font-semibold">{analysisReport.month} 支出概览</h3>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                合计 ¥{analysisReport.totalJpy.toLocaleString("ja-JP")}（按当前汇率换算）
+              </p>
+            </div>
+            {([
+              ["日常生活", analysisReport.groups.daily, "text-emerald-700 dark:text-emerald-300"],
+              ["临时支出", analysisReport.groups.temporary, "text-amber-700 dark:text-amber-300"],
+              ["待确认", analysisReport.groups.uncertain, "text-stone-600 dark:text-stone-300"],
+            ] as const).map(([label, group, color]) => (
+              <div key={label} className="flex items-center justify-between gap-3 rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-neutral-950">
+                <div>
+                  <p className={`text-sm font-medium ${color}`}>{label}</p>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">{group.count} 笔 · {group.percent}%</p>
+                </div>
+                <p className="text-sm font-semibold tabular-nums">¥{group.amountJpy.toLocaleString("ja-JP")}</p>
+              </div>
+            ))}
+            {analysisReport.insights.length > 0 ? (
+              <div className="space-y-2 pt-1">
+                <p className="text-xs font-semibold text-stone-500 dark:text-stone-400">消费规律</p>
+                {analysisReport.insights.map((insight, index) => (
+                  <p key={`${index}-${insight}`} className="text-sm leading-relaxed text-stone-700 dark:text-stone-300">
+                    {insight}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-stone-500 dark:text-stone-400">
+                暂未发现明确规律，可结合待确认支出进一步判断。
+              </p>
+            )}
+            <p className="text-[11px] text-stone-400 dark:text-stone-500">
+              AI 判断仅供参考；“待确认”表示信息不足。此报告仅保存在当前页面。
+            </p>
+          </div>
+        ) : null}
       </section>
 
       {/* 收入/支出 Tab + 分类占比 */}
