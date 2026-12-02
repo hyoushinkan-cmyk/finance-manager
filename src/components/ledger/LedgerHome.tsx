@@ -76,7 +76,7 @@ export function LedgerHome() {
           accountId: "",
           date: t.date,
           notes: null,
-          expensePurpose: "unconfirmed",
+          expensePurpose: "daily",
           isFamilySupport: false,
         })),
       );

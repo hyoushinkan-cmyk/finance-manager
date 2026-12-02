@@ -700,7 +700,7 @@ export async function insertTransactionAndUpdateBalance(
     currency: params.currency,
     occurred_on: params.occurredOn,
     type: params.amount >= 0 ? "income" : "expense",
-    expense_purpose: params.amount < 0 ? params.expensePurpose ?? "unconfirmed" : "unconfirmed",
+    expense_purpose: params.amount < 0 ? params.expensePurpose ?? "daily" : "unconfirmed",
     is_family_support: params.amount < 0 ? params.isFamilySupport ?? false : false,
   };
   
@@ -832,7 +832,7 @@ export async function updateTransaction(
     amount: params.amount,
     currency: params.currency,
     occurred_on: params.occurredOn,
-    expense_purpose: params.amount < 0 ? params.expensePurpose ?? "unconfirmed" : "unconfirmed",
+    expense_purpose: params.amount < 0 ? params.expensePurpose ?? "daily" : "unconfirmed",
     is_family_support: params.amount < 0 ? params.isFamilySupport ?? false : false,
   };
   if (params.notes != null && params.notes.trim() !== "") {
