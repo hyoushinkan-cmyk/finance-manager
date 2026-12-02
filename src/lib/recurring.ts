@@ -41,7 +41,7 @@ export async function fetchRecurringRules(sb: SupabaseClient): Promise<Recurring
 
   if (error) {
     console.error("[recurring] 获取规则失败:", error);
-    return [];
+    throw error;
   }
 
   return (data ?? []).map((r) => {
@@ -191,12 +191,9 @@ export function loadRecurringRulesFromLocal(): RecurringRule[] {
 export function clearLocalRecurringRules(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem("finance_app_recurring_rules");
-  window.localStorage.removeItem("finance_app_recurring_last_run");
 }
 
 // ====== 自动入账相关 ======
-
-const LAST_RUN_KEY = "finance_app_recurring_last_run";
 
 /** 返回某年某月的最后一天，格式 "YYYY-MM-DD" */
 function getLastDayOfMonth(year: number, month: number): string {
@@ -208,32 +205,19 @@ function getLastDayOfMonth(year: number, month: number): string {
   return `${y}-${m}-${d}`;
 }
 
-/** 读取上次执行记录，格式 "YYYY-MM" 或 null */
-function getLastRun(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(LAST_RUN_KEY);
-}
-
-/** 保存本次执行的年月，格式 "YYYY-MM" */
-function setLastRun(yearMonth: string) {
-  window.localStorage.setItem(LAST_RUN_KEY, yearMonth);
-}
-
 /**
- * 检查某月份是否已存在指定标题的交易记录（用于去重）
+ * 检查该规则在指定日期是否已生成交易记录。
  */
 async function checkTransactionExists(
   sb: SupabaseClient,
   ruleId: string,
   occurredOn: string,
 ): Promise<boolean> {
-  const yearMonth = occurredOn.slice(0, 7); // "YYYY-MM"
   const { data, error } = await sb
     .from("transactions")
     .select("id")
     .eq("recurring_rule_id", ruleId)
-    .gte("occurred_on", `${yearMonth}-01`)
-    .lte("occurred_on", `${yearMonth}-31`)
+    .eq("occurred_on", occurredOn)
     .limit(1);
 
   if (error) {
@@ -246,8 +230,8 @@ async function checkTransactionExists(
 
 /**
  * 在每次 App 初始化时调用。
- * 如果当前月份比上次执行月份更新，则把上个月的所有 monthly 规则
- * 以上个月最后一天为日期自动插入 transactions。
+ * 每次 App 初始化时检查上个月的月度规则；数据库唯一索引负责幂等，
+ * 即使本地曾执行成功，后来新增的规则也能补入上个月记录。
  *
  * @returns 成功入账的条数
  */
@@ -273,18 +257,10 @@ export async function applyMonthlyRecurringRules(
   const prevDate = new Date(currentYear, currentMonth - 2, 1); // month-2 because month is 1-based
   const prevYear = prevDate.getFullYear();
   const prevMonth = prevDate.getMonth() + 1; // 1-based
-  const prevYM = `${prevYear}-${String(prevMonth).padStart(2, "0")}`;
-
-  const lastRun = getLastRun();
-
-  // 如果上次执行已经是上个月（或更新），说明本月已处理过，跳过
-  if (lastRun && lastRun >= prevYM) return 0;
-
   // 上个月最后一天
   const occurredOn = getLastDayOfMonth(prevYear, prevMonth);
 
   let applied = 0;
-  let failed = false;
   for (const rule of monthlyRules) {
     try {
       // 去重检查：该月份是否已存在同名交易
@@ -309,14 +285,9 @@ export async function applyMonthlyRecurringRules(
       applied++;
       console.log(`[recurring] 成功入账：${rule.title} (${occurredOn})`);
     } catch (err) {
-      failed = true;
       console.error(`[recurring] 自动入账失败 (${rule.title}):`, err);
     }
   }
-
-  // Only cache a completed pass. Database uniqueness remains the source of
-  // truth across tabs/devices; localStorage is only a same-browser shortcut.
-  if (!failed) setLastRun(prevYM);
 
   return applied;
 }

@@ -86,6 +86,8 @@ export function TransactionsProvider({ children }: { children: ReactNode }) {
         // 自动入账后刷新交易列表
         void refresh();
       }
+    }).catch((error) => {
+      console.error("[recurring] 自动入账检查失败:", error);
     });
   }, [refresh]);
 
